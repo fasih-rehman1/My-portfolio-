@@ -19,7 +19,7 @@ export function initRobot(canvas, section) {
     return null;
   }
   const isMobile = window.matchMedia("(max-width: 760px)").matches;
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 2));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobile ? 1 : 2));
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
 

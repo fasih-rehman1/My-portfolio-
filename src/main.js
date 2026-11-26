@@ -2,14 +2,39 @@ import { gsap } from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
 import Lenis from "lenis";
 import PORTFOLIO from "./data.js";
-import { initScene } from "./scene.js";
+
+// The 3D hero loads in the background, so text and layout appear immediately (big speed-up on phones).
+function createSceneProxy() {
+  const st = { intro: 0, progress: 0, scroll: 0, fade: 1, crystals: 0 };
+  let real = null;
+  const uIntro = { get value() { return st.intro; }, set value(v) { st.intro = v; if (real) real.uniforms.uIntro.value = v; } };
+  const proxy = {
+    uniforms: { uIntro },
+    setIntro(v) { uIntro.value = v; },
+    setProgress(v) { st.progress = v; if (real) real.setProgress(v); },
+    setScroll(v) { st.scroll = v; if (real) real.setScroll(v); },
+    setPointsFade(v) { st.fade = v; if (real) real.setPointsFade(v); },
+    setCrystals(v) { st.crystals = v; if (real) real.setCrystals(v); }
+  };
+  proxy.ready = import("./scene.js")
+    .then((mod) => {
+      real = mod.initScene();
+      if (real) {
+        real.uniforms.uIntro.value = st.intro;
+        real.setProgress(st.progress); real.setScroll(st.scroll);
+        real.setPointsFade(st.fade); real.setCrystals(st.crystals);
+      }
+    })
+    .catch(() => {});
+  return proxy;
+}
 
 /* ==========================================================
    Page logic: render content, smooth scroll, motion.
    ========================================================== */
 (function () {
   const D = PORTFOLIO;
-  const HeroScene = initScene();
+  const HeroScene = createSceneProxy();
   const $ = (s, el = document) => el.querySelector(s);
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -388,11 +413,13 @@ import { initScene } from "./scene.js";
   }
 
   gsap.registerPlugin(ScrollTrigger);
+  ScrollTrigger.config({ ignoreMobileResize: true }); // phone address bar showing/hiding must not re-layout the page
   document.body.classList.add("is-loading");
 
   /* ---------- Smooth scroll ---------- */
+  // Smooth-scroll library only on desktop. Phones use fast native scrolling (this also fixes the menu links).
   let lenis = null;
-  {
+  if (finePointer) {
     lenis = new Lenis({ duration: 1.15, smoothWheel: true });
     lenis.on("scroll", ScrollTrigger.update);
     gsap.ticker.add((t) => lenis.raf(t * 1000));
@@ -408,11 +435,17 @@ import { initScene } from "./scene.js";
       const el = id === "#" || id === "#top" ? 0 : document.querySelector(id);
       if (el === null) return;
       e.preventDefault();
-      // Mobile menu: close it first (it stops smooth-scroll and locks the page), then scroll
-      if (document.documentElement.classList.contains("menu-open")) toggleMenu(false);
-      requestAnimationFrame(() => {
-        lenis ? lenis.scrollTo(el, { offset: 0, duration: 1.4, force: true }) : window.scrollTo({ top: el ? el.offsetTop : 0, behavior: "smooth" });
-      });
+      // Mobile menu: close it first (it locks page scroll), then scroll
+      const wasOpen = document.documentElement.classList.contains("menu-open");
+      if (wasOpen) toggleMenu(false);
+      const go = () => {
+        if (lenis) lenis.scrollTo(el, { offset: 0, duration: 1.4, force: true });
+        else {
+          const y = el === 0 ? 0 : Math.max(0, Math.round(el.getBoundingClientRect().top + window.scrollY));
+          window.scrollTo(0, y);
+        }
+      };
+      wasOpen ? setTimeout(go, 80) : go();
     });
   });
 
@@ -441,8 +474,8 @@ import { initScene } from "./scene.js";
     onComplete: () => {
       let started = false;
       const go = () => { if (!started) { started = true; intro.play(); } };
-      document.readyState === "complete" ? go() : window.addEventListener("load", go, { once: true });
-      setTimeout(go, 1500); // never wait on slow fonts or images
+      // start when the 3D scene is ready, but never wait more than 1.8s (slow networks)
+      Promise.race([HeroScene.ready, new Promise((r) => setTimeout(r, 1800))]).then(go);
     }
   });
 
@@ -454,7 +487,7 @@ import { initScene } from "./scene.js";
       start: "top top",
       end: "+=130%",
       pin: true,
-      scrub: 0.6,
+      scrub: finePointer ? 0.6 : true,
       onUpdate: (st) => {
         if (!HeroScene) return;
         HeroScene.setProgress(Math.min(st.progress / 0.8, 1));
@@ -541,15 +574,15 @@ import { initScene } from "./scene.js";
     let robot = null;
     let last = 0;
     ScrollTrigger.create({
-      trigger: mirror, start: "top top", end: "+=180%", pin: true, scrub: 0.6,
+      trigger: mirror, start: "top top", end: "+=180%", pin: true, scrub: finePointer ? 0.6 : true,
       onUpdate: (st) => { last = st.progress; robot && robot.setProgress(last); }
     });
     // Load the 3D robot only when the visitor gets near it
     ScrollTrigger.create({
       trigger: mirror, start: "top bottom+=1200", once: true,
       onEnter: () => import("./robot.js").then((m) => {
-        robot = m.initRobot(canvas, mirror);
-        robot && robot.setProgress(last);
+        const start = () => { robot = m.initRobot(canvas, mirror); robot && robot.setProgress(last); };
+        "requestIdleCallback" in window ? requestIdleCallback(start, { timeout: 1500 }) : setTimeout(start, 200);
       }).catch(() => {})
     });
   }
